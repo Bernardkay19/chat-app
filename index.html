@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Caesar Chat</title>
+    <!-- Use Tailwind CSS for modern and responsive styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Use Inter font for a clean, readable UI -->
+    <link rel="stylesheet" href="https://rsms.me/inter/inter.css" />
+    <style>
+      body {
+        font-family: "Inter", sans-serif;
+        @apply bg-purple-100 dark:bg-purple-900 text-gray-900 dark:text-gray-100;
+        
+      }
+      .chat-container {
+        @apply max-w-2xl mx-auto p-4 md:p-6;
+      }
+      .message-bubble {
+        @apply max-w-[80%] my-2 p-3 rounded-xl shadow-lg;
+        word-wrap: break-word; /* Ensure long words wrap correctly */
+      }
+      .sent {
+        @apply bg-blue-500 text-white ml-auto;
+        border-bottom-right-radius: 4px;
+      }
+      .received {
+        @apply bg-purple-200 dark:bg-purple-700 text-gray-900 dark:text-gray-100 mr-auto;
+        border-bottom-left-radius: 4px;
+      }
+      .message-box {
+        @apply fixed bottom-0 left-0 right-0 p-4 md:p-6 bg-purple-100 dark:bg-purple-900;
+      }
+    </style>
+  </head>
+  <body class="antialiased">
+    <!-- Main Container -->
+    <div class="chat-container min-h-screen flex flex-col">
+      <!-- Header -->
+      <header
+        class="text-center py-4 border-b border-purple-300 dark:border-purple-700"
+      >
+        <h1 class="text-3xl font-bold text-blue-600">Caesar Chat</h1>
+      </header>
+
+      <!-- Display User ID -->
+      <div class="text-center text-sm text-gray-500 dark:text-gray-400 mt-2">
+        Your User ID:
+        <span id="userIdDisplay" class="font-mono text-blue-500 break-all"
+          >Loading...</span
+        >
+      </div>
+
+      <!-- Decryption Key Input -->
+      <div class="text-center my-4">
+        <label for="decryptKey" class="text-sm font-medium"
+          >Enter Decryption Key:</label
+        >
+        <input
+          type="number"
+          id="decryptKey"
+          min="-25"
+          max="25"
+          value="0"
+          class="w-20 p-2 ml-2 rounded-lg border border-purple-300 dark:border-purple-700 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+        />
+      </div>
+
+      <!-- Chat messages display area -->
+      <div
+        id="messages"
+        class="flex-grow overflow-y-auto p-4 mb-20 scroll-smooth"
+      >
+        <!-- Messages will be dynamically added here -->
+        <div id="loader" class="text-center py-8">Loading messages...</div>
+      </div>
+
+      <!-- Message and Key input area -->
+      <div class="message-box">
+        <form id="messageForm" class="flex gap-2 items-center">
+          <input
+            type="text"
+            id="messageInput"
+            placeholder="Type your message..."
+            required
+            class="flex-grow p-3 rounded-lg border border-purple-300 dark:border-purple-700 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+          />
+
+          <input
+            type="number"
+            id="encryptKey"
+            placeholder="Key"
+            min="0"
+            max="25"
+            value="3"
+            required
+            class="w-16 p-3 rounded-lg border border-purple-300 dark:border-purple-700 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+          />
+
+          <button
+            type="submit"
+            class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 px-4 rounded-lg shadow-md transition-colors duration-200"
+          >
+            Send
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Custom message box for errors and notifications -->
+    <div
+      id="statusMessage"
+      class="hidden fixed top-4 left-1/2 transform -translate-x-1/2 z-50 p-3 rounded-lg text-white font-medium shadow-xl transition-all duration-300 ease-in-out"
+    ></div>
+
+    <!-- Firebase SDKs -->
+    <script type="module">
+      import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+      import {
+        getAuth,
+        signInAnonymously,
+        onAuthStateChanged,
+      } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+      import {
+        getFirestore,
+        collection,
+        addDoc,
+        onSnapshot,
+        query,
+        orderBy,
+        serverTimestamp,
+        setLogLevel,
+      } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+      // Global variables for Firebase and App ID
+      const appId =
+        typeof __app_id !== "undefined" ? __app_id : "default-app-id";
+
+      // --- CORE APPLICATION LOGIC ---
+      const messagesEl = document.getElementById("messages");
+      const messageForm = document.getElementById("messageForm");
+      const messageInput = document.getElementById("messageInput");
+      const encryptKeyInput = document.getElementById("encryptKey");
+      const decryptKeyInput = document.getElementById("decryptKey");
+      const userIdDisplay = document.getElementById("userIdDisplay");
+      const loader = document.getElementById("loader");
+
+      // Initializing a status message system to avoid using `alert()`
+      function showStatus(message, type = "info") {
+        const statusEl = document.getElementById("statusMessage");
+        let color = "bg-blue-500";
+        if (type === "error") {
+          color = "bg-red-500";
+        }
+        if (type === "success") {
+          color = "bg-green-500";
+        }
+        statusEl.textContent = message;
+        statusEl.className = `fixed top-4 left-1/2 transform -translate-x-1/2 z-50 p-3 rounded-lg text-white font-medium shadow-xl transition-all duration-300 ease-in-out ${color}`;
+        statusEl.classList.remove("hidden");
+        setTimeout(() => statusEl.classList.add("hidden"), 3000);
+      }
+
+      // --- CAESAR CIPHER FUNCTIONS ---
+      // You can change or replace this with a different cipher if you wish.
+      function caesarEncrypt(text, key) {
+        let result = "";
+        for (let i = 0; i < text.length; i++) {
+          let char = text.charCodeAt(i);
+          // Encrypt uppercase letters
+          if (char >= 65 && char <= 90) {
+            result += String.fromCharCode(((char - 65 + key) % 26) + 65);
+          }
+          // Encrypt lowercase letters
+          else if (char >= 97 && char <= 122) {
+            result += String.fromCharCode(((char - 97 + key) % 26) + 97);
+          }
+          // Leave other characters unchanged (e.g., numbers, punctuation, spaces)
+          else {
+            result += text[i];
+          }
+        }
+        return result;
+      }
+
+      // --- CAESAR DECRYPTION FUNCTION ---
+      // This function is the inverse of the encryption function.
+      function caesarDecrypt(text, key) {
+        let result = "";
+        // Negative key shifts characters back
+        const decryptKey = (26 - (key % 26)) % 26;
+        for (let i = 0; i < text.length; i++) {
+          let char = text.charCodeAt(i);
+          // Decrypt uppercase letters
+          if (char >= 65 && char <= 90) {
+            result += String.fromCharCode(((char - 65 + decryptKey) % 26) + 65);
+          }
+          // Decrypt lowercase letters
+          else if (char >= 97 && char <= 122) {
+            result += String.fromCharCode(((char - 97 + decryptKey) % 26) + 97);
+          }
+          // Leave other characters unchanged
+          else {
+            result += text[i];
+          }
+        }
+        return result;
+      }
+
+      // --- FIREBASE INITIALIZATION AND AUTHENTICATION ---
+      let db;
+      let auth;
+      let userId = null;
+
+      // This Firebase config is now hardcoded to your credentials.
+      const firebaseConfig = {
+        apiKey: "AIzaSyBlu-qDOlEU6XsSilfd2s9VGeyCvht7R7A",
+        authDomain: "chat-app-d5de3.firebaseapp.com",
+        projectId: "chat-app-d5de3",
+        storageBucket: "chat-app-d5de3.appspot.com",
+        messagingSenderId: "212121459074",
+        appId: "1:212121459074:web:dc4e91764d51111af3579b",
+      };
+
+      let isFirebaseInitialized = true;
+      try {
+        const app = initializeApp(firebaseConfig);
+        db = getFirestore(app);
+        auth = getAuth(app);
+        setLogLevel("debug"); // Enable Firestore debug logging
+
+        // Listen for authentication state changes
+        onAuthStateChanged(auth, async (user) => {
+          if (user) {
+            // User is signed in.
+            userId = user.uid;
+            userIdDisplay.textContent = userId;
+            loader.textContent = "Fetching messages...";
+            setupRealtimeListener();
+          } else {
+            // User is signed out. Sign in anonymously.
+            try {
+              await signInAnonymously(auth);
+              console.log("Signed in anonymously.");
+            } catch (e) {
+              console.error("Authentication failed:", e);
+              showStatus("Error: Authentication failed.", "error");
+            }
+          }
+        });
+      } catch (e) {
+        console.error("Error initializing Firebase:", e);
+        showStatus("Error: Could not initialize app.", "error");
+      }
+
+      // --- FIRESTORE DATABASE LOGIC ---
+      // Changed to a public path for a shared chat experience.
+      const getPublicCollectionPath = () => {
+        return `/artifacts/${appId}/public/data/caesar_public_chat`;
+      };
+
+      // Function to send a new message to Firestore
+      async function sendMessage(text, key) {
+        try {
+          if (!userId || !isFirebaseInitialized) {
+            showStatus("Error: App is not ready. Please wait.", "error");
+            return;
+          }
+          // Encrypt the message locally before sending.
+          const encryptedText = caesarEncrypt(text, key);
+          const docRef = await addDoc(
+            collection(db, getPublicCollectionPath()),
+            {
+              encrypted_message: encryptedText,
+              senderId: userId,
+              timestamp: serverTimestamp(),
+            }
+          );
+          console.log("Message sent with ID:", docRef.id);
+        } catch (e) {
+          console.error("Error adding document: ", e);
+          showStatus("Error: Could not send message.", "error");
+        }
+      }
+
+      // Function to get the correct class for message bubbles
+      function getMessageClass(senderId) {
+        return senderId === userId ? "sent" : "received";
+      }
+
+      // Function to display a message in the chat UI
+      function displayMessage(data) {
+        const messageEl = document.createElement("div");
+        messageEl.className = `message-bubble ${getMessageClass(
+          data.senderId
+        )}`;
+
+        const messageTextEl = document.createElement("div");
+        messageTextEl.className = "message-text";
+        messageTextEl.textContent = data.encrypted_message;
+
+        const senderInfoEl = document.createElement("div");
+        senderInfoEl.className = "text-xs mt-1 opacity-70";
+        senderInfoEl.textContent =
+          `${
+            data.senderId === userId
+              ? "You"
+              : data.senderId.substring(0, 8) + "..."
+          }` +
+          (data.timestamp
+            ? ` • ${new Date(data.timestamp.toDate()).toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+              })}`
+            : "");
+
+        // Decryption button
+        const decryptButton = document.createElement("button");
+        decryptButton.textContent = "Decrypt";
+        decryptButton.className =
+          "ml-2 text-xs text-blue-300 hover:text-blue-200 focus:outline-none";
+        decryptButton.onclick = () => {
+          const decryptKey = parseInt(decryptKeyInput.value, 10);
+          if (isNaN(decryptKey)) {
+            showStatus("Please enter a valid decryption key.", "error");
+            return;
+          }
+
+          try {
+            const decryptedText = caesarDecrypt(
+              data.encrypted_message,
+              decryptKey
+            );
+            messageTextEl.textContent = decryptedText;
+            decryptButton.style.display = "none"; // Hide button after decryption
+            showStatus("Message decrypted!", "success");
+          } catch (e) {
+            console.error("Decryption failed:", e);
+            showStatus("Decryption failed. Check your key.", "error");
+          }
+        };
+
+        messageEl.appendChild(messageTextEl);
+        messageEl.appendChild(senderInfoEl);
+
+        // Add the decrypt button for all messages, including your own.
+        messageEl.querySelector(".message-text").appendChild(decryptButton);
+
+        messagesEl.appendChild(messageEl);
+        messagesEl.scrollTop = messagesEl.scrollHeight;
+      }
+
+      // Real-time listener for new messages
+      function setupRealtimeListener() {
+        try {
+          if (db) {
+            const q = query(
+              collection(db, getPublicCollectionPath()),
+              orderBy("timestamp", "asc")
+            );
+            onSnapshot(
+              q,
+              (querySnapshot) => {
+                // Clear messages before re-rendering
+                messagesEl.innerHTML = "";
+                loader.style.display = "none";
+
+                querySnapshot.forEach((doc) => {
+                  const messageData = doc.data();
+                  displayMessage(messageData);
+                });
+              },
+              (error) => {
+                console.error("Error listening to messages:", error);
+                showStatus("Error: Could not load messages.", "error");
+              }
+            );
+          }
+        } catch (e) {
+          console.error("Error setting up listener:", e);
+          showStatus("Error: Could not load messages.", "error");
+          console.log("Error details:", e);
+        }
+      }
+
+      // --- EVENT LISTENERS ---
+      messageForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const message = messageInput.value.trim();
+        const key = parseInt(encryptKeyInput.value, 10);
+
+        if (message && !isNaN(key)) {
+          sendMessage(message, key);
+          messageInput.value = "";
+        } else {
+          showStatus("Please enter a message and a valid key.", "error");
+        }
+      });
+    </script>
+  </body>
+</html>
+
+
